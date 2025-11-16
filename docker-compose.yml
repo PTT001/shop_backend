@@ -1,0 +1,92 @@
+version: '3.8'
+
+services:
+  # 1. 後端 (Spring Boot)
+  backend:
+    build:
+      context: ./backend # 指向 backend 資料夾
+      dockerfile: Dockerfile
+    container_name: shop_backend
+    ports:
+      - "8080:8080" # 應用程式的 8080 port
+    environment:
+      # (重要) 這裡的 Host 名稱必須是 Docker 服務的名稱
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/shop_db?stringtype=unspecified
+      - SPRING_REDIS_HOST=redis
+      - SPRING_RABBITMQ_HOST=rabbitmq
+      # (帳號密碼)
+      - SPRING_DATASOURCE_USERNAME=admin
+      - SPRING_DATASOURCE_PASSWORD=123456
+      - SPRING_RABBITMQ_USERNAME=guest
+      - SPRING_RABBITMQ_PASSWORD=guest
+      # (JWT 密鑰)
+      - JWT_SECRET=Bv2PqS5v8y/A?D(G+KbPeShVmYp3s6v9U$C&F)J@NcQfTjWnZr4u7x!z%C*G-KaP
+    depends_on:
+      postgres:
+        condition: service_healthy # (推薦) 等待資料庫健康
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+    networks:
+      - shop-network
+
+  # 2. 前端 (React + Nginx)
+  frontend:
+    build:
+      context: ./front-end # 指向 front-end 資料夾
+      dockerfile: Dockerfile
+    container_name: shop_frontend
+    ports:
+      - "3000:80" # 外部 3000 port 對應 Nginx 內部的 80 port
+    depends_on:
+      - backend
+    networks:
+      - shop-network
+
+  # 3. PostgreSQL 資料庫
+  postgres:
+    image: postgres:15
+    container_name: shop_db
+    environment:
+      POSTGRES_DB: shop_db
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: 123456
+    ports:
+      - "5434:5432" # 外部 port (用於本地開發工具連線)
+    volumes:
+      - ./backend/db-init:/docker-entrypoint-initdb.d # (假設您的 init.sql 在 backend/db-init)
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck: # (推薦) 健康檢查
+      test: [ "CMD-SHELL", "pg_isready -U admin -d shop_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - shop-network
+
+  # 4. Redis 快取
+  redis:
+    image: redis:7-alpine
+    container_name: tft_redis
+    ports:
+      - "6381:6379" # 外部 port
+    networks:
+      - shop-network
+
+  # 5. RabbitMQ 訊息佇列
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    container_name: tft_rabbitmq
+    ports:
+      - "5674:5672"
+      - "15674:15672" # 管理介面
+    networks:
+      - shop-network
+
+volumes:
+  postgres-data:
+
+networks:
+  shop-network: # 建立一個共用網路
+    driver: bridge
